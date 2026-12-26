@@ -173,7 +173,6 @@ def _solve(board):
                      + _tables[1][new_ranks[1]]
                      + _tables[2][new_ranks[2]])
             cands.append((new_h, nb, tile, new_ranks))
-        cands.sort(key=lambda c: c[0])
         for new_h, nb, tile, new_ranks in cands:
             board[blank], board[nb] = tile, 0
             _code = code + tile * (_POW16[blank] - _POW16[nb])
@@ -207,6 +206,83 @@ def _solve(board):
         found, bound = dfs(0, bound, blank, -1, group_pos, ranks, _masks, h, {}, _code0)
         if found:
             return bound
+
+
+
+def _solve_dial(board):
+    from collections import deque as _deque
+    pos_of = [0] * 16
+    for cell, tile in enumerate(board):
+        pos_of[tile] = cell
+    group_pos = []
+    for grp in _GROUPS:
+        group_pos.append([pos_of[t] for t in grp] + [pos_of[0]])
+    ranks = [_rank(group_pos[g]) for g in range(3)]
+    h0 = sum(_TABLES[g][ranks[g]] for g in range(3))
+    if h0 == 0:
+        return 0
+    _mult = _MULT
+    _mult5 = _MULT[5]
+    _t0, _t1, _t2 = _TABLES
+    start = bytes(board)
+    buckets = {h0: _deque([(0, start, [list(q) for q in group_pos], ranks)])}
+    best = {start: 0}
+    cur_f = h0
+    while buckets:
+        if cur_f not in buckets or not buckets[cur_f]:
+            cur_f = min(buckets)
+            continue
+        g, bbytes, gp, rk = buckets[cur_f].popleft()
+        if not buckets[cur_f]:
+            del buckets[cur_f]
+        board = bytearray(bbytes)
+        blank = board.index(0)
+        if _t0[rk[0]] + _t1[rk[1]] + _t2[rk[2]] == 0:
+            return g
+        for nb in _NBR[blank]:
+            tile = board[nb]
+            gi, dpos = _TILE_POS[tile]
+            pos = gp[gi]
+            used = 0
+            nr = 0
+            for i in range(dpos):
+                pi = pos[i]
+                nr += (pi - (used & ((1 << pi) - 1)).bit_count()) * _mult[i]
+                used |= 1 << pi
+            nr += (blank - (used & ((1 << blank) - 1)).bit_count()) * _mult[dpos]
+            used_a = used | (1 << blank)
+            for i in range(dpos + 1, 5):
+                pi = pos[i]
+                nr += (pi - (used_a & ((1 << pi) - 1)).bit_count()) * _mult[i]
+                used_a |= 1 << pi
+            nr += (nb - (used_a & ((1 << nb) - 1)).bit_count()) * _mult[5]
+            new_ranks = [rk[0], rk[1], rk[2]]
+            new_ranks[gi] = nr
+            for gidx in (0, 1, 2):
+                if gidx != gi:
+                    continue
+                p2 = gp[gidx]
+                mask = 0
+                for i in range(5):
+                    mask |= 1 << p2[i]
+                old_cnt = blank - (mask & ((1 << blank) - 1)).bit_count()
+                new_cnt = nb - (mask & ((1 << nb) - 1)).bit_count()
+                new_ranks[gidx] = rk[gidx] + (new_cnt - old_cnt) * _mult5
+            new_h = _t0[new_ranks[0]] + _t1[new_ranks[1]] + _t2[new_ranks[2]]
+            new_board = bytearray(board)
+            new_board[blank], new_board[nb] = tile, 0
+            nb_bytes = bytes(new_board)
+            ng = g + 1
+            if best.get(nb_bytes, 1 << 30) <= ng:
+                continue
+            best[nb_bytes] = ng
+            new_gp = [list(q) for q in gp]
+            for gidx in range(3):
+                new_gp[gidx][5] = nb
+            new_gp[gi][dpos] = blank
+            nf = ng + new_h
+            buckets.setdefault(nf, _deque()).append((ng, nb_bytes, new_gp, new_ranks))
+    raise RuntimeError("unsolvable")
 
 
 def _solve_bytes(data):
