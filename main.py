@@ -94,6 +94,95 @@ def _rank_delta(rank, pos, a, old_a, new_a, old_b, new_b):
 
 
 def _solve(board):
+    """A* (priority (f, -g)) with the additive 5-5-5 PDB heuristic.
+    Group positions are carried as a flat bytes object (3 groups x 6
+    positions) so child states are built by C-level bytearray copy;
+    ranks are updated incrementally with the same delta formulas as
+    the IDA* variant below."""
+    import heapq
+    pos_of = [0] * 16
+    for cell, tile in enumerate(board):
+        pos_of[tile] = cell
+    gp_flat = bytearray()
+    for grp in _GROUPS:
+        for t in grp:
+            gp_flat.append(pos_of[t])
+        gp_flat.append(pos_of[0])
+    ranks = tuple(_rank(list(gp_flat[i * 6:(i + 1) * 6])) for i in range(3))
+    h = _TABLES[0][ranks[0]] + _TABLES[1][ranks[1]] + _TABLES[2][ranks[2]]
+    if h == 0:
+        return 0
+    masks = []
+    for grp in _GROUPS:
+        mm = 0
+        for t in grp:
+            mm |= 1 << pos_of[t]
+        masks.append(mm)
+    start = bytes(board)
+    heap = [(h, 0, 0, 0, start, bytes(gp_flat), ranks, tuple(masks))]
+    best = {start: 0}
+    cnt = 0
+    _tables = _TABLES
+    _nbr = _NBR
+    _tile_pos = _TILE_POS
+    _mult = _MULT
+    while heap:
+        _f, _ng, _c, g, bb, gp_b, rk, mk = heapq.heappop(heap)
+        if best.get(bb, 1 << 30) < g:
+            continue
+        board_b = bytearray(bb)
+        blank = board_b.index(0)
+        if _tables[0][rk[0]] + _tables[1][rk[1]] + _tables[2][rk[2]] == 0:
+            return g
+        for nb in _nbr[blank]:
+            tile = board_b[nb]
+            gi, dpos = _tile_pos[tile]
+            off = gi * 6
+            if blank > nb:
+                lo, hi, sgn = nb, blank, 1
+            else:
+                lo, hi, sgn = blank, nb, -1
+            _cntA = 0; _wsum = 0; _bn = 0; _bo = 0
+            for j in range(5):
+                pj = blank if j == dpos else gp_b[off + j]
+                if lo < pj < hi:
+                    if j < dpos:
+                        _cntA += 1
+                    else:
+                        _wsum += _mult[j]
+                if pj < nb:
+                    _bn += 1
+                if gp_b[off + j] < blank:
+                    _bo += 1
+            delta = _mult[dpos] * ((blank - nb) - sgn * _cntA) + sgn * _wsum + _mult[5] * ((nb - blank) - (_bn - _bo))
+            new_ranks = list(rk)
+            new_ranks[gi] = rk[gi] + delta
+            for gidx in range(3):
+                if gidx == gi:
+                    continue
+                mm = mk[gidx]
+                new_ranks[gidx] = rk[gidx] + ((nb - (mm & ((1 << nb) - 1)).bit_count()) - (blank - (mm & ((1 << blank) - 1)).bit_count())) * _mult[5]
+            new_h = _tables[0][new_ranks[0]] + _tables[1][new_ranks[1]] + _tables[2][new_ranks[2]]
+            new_board = bytearray(board_b)
+            new_board[blank], new_board[nb] = tile, 0
+            nb_bytes = bytes(new_board)
+            ng = g + 1
+            if best.get(nb_bytes, 1 << 30) <= ng:
+                continue
+            best[nb_bytes] = ng
+            ngp = bytearray(gp_b)
+            ngp[off + dpos] = blank
+            ngp[5] = nb
+            ngp[11] = nb
+            ngp[17] = nb
+            nmk = list(mk)
+            nmk[gi] ^= (1 << nb) | (1 << blank)
+            cnt += 1
+            heapq.heappush(heap, (ng + new_h, -ng, cnt, ng, nb_bytes, bytes(ngp), tuple(new_ranks), tuple(nmk)))
+    raise RuntimeError("unsolvable")
+
+
+def _solve_ida(board):
     pos_of = [0] * 16
     for cell, tile in enumerate(board):
         pos_of[tile] = cell
@@ -292,7 +381,10 @@ def _solve_bytes(data):
     if len(boards) > 1:
         try:
             import multiprocessing as _mp
-            nproc = _mp.cpu_count()
+            try:
+                nproc = len(os.sched_getaffinity(0))
+            except (AttributeError, OSError):
+                nproc = _mp.cpu_count()
             if nproc > 1:
                 ctx = _mp.get_context("fork")
                 with ctx.Pool(min(nproc, len(boards))) as pool:
