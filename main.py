@@ -66,28 +66,31 @@ def _rank(pos):
     return rank
 
 
-def _rank_delta(pos, a, old_a, new_a, old_b, new_b):
-    """Rank after swapping positions of items a and 5 (blank): item a
-    moves old_a -> new_a, blank moves old_b -> new_b. `pos` is the
-    pre-swap position tuple (item 5 holds old_b)."""
-    used = 0
-    rank = 0
+def _rank_delta(rank, pos, a, old_a, new_a, old_b, new_b):
+    """Rank after swapping item a (old_a -> new_a) with blank (old_b -> new_b).
+    Incremental: only items whose free-slots-below count changes contribute."""
     mult = _MULT
-    for i in range(a):
-        pi = pos[i]
-        rank += (pi - (used & ((1 << pi) - 1)).bit_count()) * mult[i]
-        used |= 1 << pi
-    # item a: new position new_a, same used set
-    rank += (new_a - (used & ((1 << new_a) - 1)).bit_count()) * mult[a]
-    used_a = used | (1 << new_a)
-    # items a < i < 5: used set has new_a instead of old_a
+    if new_a > old_a:
+        lo, hi, sgn = old_a, new_a, 1
+    else:
+        lo, hi, sgn = new_a, old_a, -1
+    cntA = 0
+    for j in range(a):
+        if lo < pos[j] < hi:
+            cntA += 1
+    delta = mult[a] * ((new_a - old_a) - sgn * cntA)
     for i in range(a + 1, 5):
-        pi = pos[i]
-        rank += (pi - (used_a & ((1 << pi) - 1)).bit_count()) * mult[i]
-        used_a |= 1 << pi
-    # blank (item 5): new position new_b, used set as above
-    rank += (new_b - (used_a & ((1 << new_b) - 1)).bit_count()) * mult[5]
-    return rank
+        if lo < pos[i] < hi:
+            delta += sgn * mult[i]
+    below_new = 0
+    below_old = 0
+    for j in range(5):
+        if (new_a if j == a else pos[j]) < new_b:
+            below_new += 1
+        if pos[j] < old_b:
+            below_old += 1
+    delta += mult[5] * ((new_b - old_b) - (below_new - below_old))
+    return rank + delta
 
 
 def _solve(board):
@@ -139,12 +142,33 @@ def _solve(board):
             tile = board[nb]
             gi, dpos = _tile_pos[tile]
             new_ranks = list(ranks)
-            new_ranks[gi] = _rank_delta(group_pos[gi], dpos, nb, blank,
-                                         blank, nb)
+            _gp = group_pos[gi]; _rk = ranks[gi]
+            if blank > nb:
+                _lo, _hi, _sgn = nb, blank, 1
+            else:
+                _lo, _hi, _sgn = blank, nb, -1
+            _cntA = 0
+            for _j in range(dpos):
+                if _lo < _gp[_j] < _hi:
+                    _cntA += 1
+            _delta = _MULT[dpos] * ((blank - nb) - _sgn * _cntA)
+            for _i in range(dpos + 1, 5):
+                if _lo < _gp[_i] < _hi:
+                    _delta += _sgn * _MULT[_i]
+            _bn = _bo = 0
+            for _j in range(5):
+                if (blank if _j == dpos else _gp[_j]) < nb:
+                    _bn += 1
+                if _gp[_j] < blank:
+                    _bo += 1
+            _delta += _MULT[5] * ((nb - blank) - (_bn - _bo))
+            new_ranks[gi] = _rk + _delta
             for gidx in range(3):
                 if gidx != gi:
-                    new_ranks[gidx] = _blank_only_new_rank(
-                        masks[gidx], ranks[gidx], blank, nb)
+                    _m = masks[gidx]; _rk = ranks[gidx]
+                    _oc = blank - (_m & ((1 << blank) - 1)).bit_count()
+                    _nc = nb - (_m & ((1 << nb) - 1)).bit_count()
+                    new_ranks[gidx] = _rk + (_nc - _oc) * _mult5
             new_h = (_tables[0][new_ranks[0]]
                      + _tables[1][new_ranks[1]]
                      + _tables[2][new_ranks[2]])
