@@ -111,19 +111,24 @@ def _solve(board):
 
     _mult5 = _MULT[5]
 
-    def _blank_only_new_rank(pos, rank, old_b, new_b):
-        """New rank when only the blank (item 5) moves old_b -> new_b."""
-        mask = 0
-        for i in range(5):
-            mask |= 1 << pos[i]
+    def _blank_only_new_rank(mask, rank, old_b, new_b):
         old_cnt = old_b - (mask & ((1 << old_b) - 1)).bit_count()
         new_cnt = new_b - (mask & ((1 << new_b) - 1)).bit_count()
         return rank + (new_cnt - old_cnt) * _mult5
 
-    def dfs(g, bound, blank, prev_blank, group_pos, ranks, h):
+    _POW16 = [16 ** i for i in range(16)]
+    _code0 = 0
+    for _cell, _t in enumerate(board):
+        _code0 += _t * _POW16[_cell]
+
+    def dfs(g, bound, blank, prev_blank, group_pos, ranks, masks, h, seen, code):
         f = g + h
         if f > bound:
             return False, f
+        prev = seen.get(code)
+        if prev is not None and prev <= g:
+            return False, bound + 1
+        seen[code] = g
         if h == 0:
             return True, bound
         next_bound = 1 << 30
@@ -139,7 +144,7 @@ def _solve(board):
             for gidx in range(3):
                 if gidx != gi:
                     new_ranks[gidx] = _blank_only_new_rank(
-                        group_pos[gidx], ranks[gidx], blank, nb)
+                        masks[gidx], ranks[gidx], blank, nb)
             new_h = (_tables[0][new_ranks[0]]
                      + _tables[1][new_ranks[1]]
                      + _tables[2][new_ranks[2]])
@@ -147,15 +152,19 @@ def _solve(board):
         cands.sort(key=lambda c: c[0])
         for new_h, nb, tile, new_ranks in cands:
             board[blank], board[nb] = tile, 0
+            _code = code + tile * (_POW16[blank] - _POW16[nb])
             gi, dpos = _tile_pos[tile]
+            _old_mask = masks[gi]
+            masks[gi] ^= (1 << nb) | (1 << blank)
             for gidx in range(3):
                 group_pos[gidx][5] = nb
             group_pos[gi][dpos] = blank
             found, nb_bound = dfs(g + 1, bound, nb, blank, group_pos,
-                                  new_ranks, new_h)
+                                  new_ranks, masks, new_h, seen, _code)
             for gidx in range(3):
                 group_pos[gidx][5] = blank
             group_pos[gi][dpos] = nb
+            masks[gi] = _old_mask
             board[blank], board[nb] = 0, tile
             if found:
                 return True, bound
@@ -163,9 +172,15 @@ def _solve(board):
                 next_bound = nb_bound
         return False, next_bound
 
+    _masks = []
+    for _grp in _GROUPS:
+        _m = 0
+        for _t in _grp:
+            _m |= 1 << pos_of[_t]
+        _masks.append(_m)
     bound = h
     while True:
-        found, bound = dfs(0, bound, blank, -1, group_pos, ranks, h)
+        found, bound = dfs(0, bound, blank, -1, group_pos, ranks, _masks, h, {}, _code0)
         if found:
             return bound
 
