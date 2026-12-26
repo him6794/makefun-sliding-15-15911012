@@ -36,6 +36,7 @@ for _cell in range(16):
 
 # Falling-factorial multipliers for the rank computation: for item i
 # (0..5) the multiplier is P(15-i, 5-i) = (15-i)! / (10-i)!.
+_BELOW = [(1 << _x) - 1 for _x in range(17)]
 _MULT = []
 for _i in range(6):
     _f = 1
@@ -68,10 +69,9 @@ def _rank(pos):
 
 def _solve(board):
     """A* (priority (f, -g)) with the additive 5-5-5 PDB heuristic.
-    Group positions are carried as a flat bytes object (3 groups x 6
+    Group positions are carried as a flat bytearray (3 groups x 6
     positions) so child states are built by C-level bytearray copy;
-    ranks are updated incrementally with the same delta formulas as
-    the IDA* variant below."""
+    ranks are updated incrementally with the same delta formulas."""
     import heapq
     pos_of = [0] * 16
     for cell, tile in enumerate(board):
@@ -85,30 +85,30 @@ def _solve(board):
     h = _TABLES[0][ranks[0]] + _TABLES[1][ranks[1]] + _TABLES[2][ranks[2]]
     if h == 0:
         return 0
-    masks = []
+    mk = []
     for grp in _GROUPS:
         mm = 0
         for t in grp:
             mm |= 1 << pos_of[t]
-        masks.append(mm)
+        mk.append(mm)
     start = bytes(board)
     blank0 = start.index(0)
-    heap = [(h, 0, 0, 0, start, bytes(gp_flat), ranks, tuple(masks), blank0)]
+    heap = [(h, 0, 0, 0, start, gp_flat, ranks, mk, blank0)]
     best = {start: 0}
     cnt = 0
-    _tables = _TABLES
+    _t0, _t1, _t2 = _TABLES
     _nbr = _NBR
     _tile_pos = _TILE_POS
     _mult = _MULT
+    _below = _BELOW
     while heap:
         _f, _ng, _c, g, bb, gp_b, rk, mk, blank = heapq.heappop(heap)
         if best.get(bb, 1 << 30) < g:
             continue
-        board_b = bytearray(bb)
-        if _tables[0][rk[0]] + _tables[1][rk[1]] + _tables[2][rk[2]] == 0:
+        if _t0[rk[0]] + _t1[rk[1]] + _t2[rk[2]] == 0:
             return g
         for nb in _nbr[blank]:
-            tile = board_b[nb]
+            tile = bb[nb]
             gi, dpos = _tile_pos[tile]
             off = gi * 6
             if blank > nb:
@@ -127,32 +127,35 @@ def _solve(board):
                     _bn += 1
                 if gp_b[off + j] < blank:
                     _bo += 1
-            delta = _mult[dpos] * ((blank - nb) - sgn * _cntA) + sgn * _wsum + _mult[5] * ((nb - blank) - (_bn - _bo))
-            new_ranks = list(rk)
-            new_ranks[gi] = rk[gi] + delta
-            for gidx in range(3):
-                if gidx == gi:
-                    continue
-                mm = mk[gidx]
-                new_ranks[gidx] = rk[gidx] + ((nb - (mm & ((1 << nb) - 1)).bit_count()) - (blank - (mm & ((1 << blank) - 1)).bit_count())) * _mult[5]
-            new_h = _tables[0][new_ranks[0]] + _tables[1][new_ranks[1]] + _tables[2][new_ranks[2]]
+            new_rk = list(rk)
+            new_rk[gi] = rk[gi] + _mult[dpos] * ((blank - nb) - sgn * _cntA) + sgn * _wsum + _mult[5] * ((nb - blank) - (_bn - _bo))
+            if gi == 0:
+                mm = mk[1]; new_rk[1] = rk[1] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _mult[5]
+                mm = mk[2]; new_rk[2] = rk[2] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _mult[5]
+            elif gi == 1:
+                mm = mk[0]; new_rk[0] = rk[0] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _mult[5]
+                mm = mk[2]; new_rk[2] = rk[2] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _mult[5]
+            else:
+                mm = mk[0]; new_rk[0] = rk[0] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _mult[5]
+                mm = mk[1]; new_rk[1] = rk[1] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _mult[5]
+            new_h = _t0[new_rk[0]] + _t1[new_rk[1]] + _t2[new_rk[2]]
             ng = g + 1
-            new_board = bytearray(board_b)
-            new_board[blank], new_board[nb] = tile, 0
-            nb_bytes = bytes(new_board)
+            nb_b = bytearray(bb)
+            nb_b[blank], nb_b[nb] = tile, 0
+            nb_bytes = bytes(nb_b)
             if best.get(nb_bytes, 1 << 30) <= ng:
                 continue
             best[nb_bytes] = ng
             ngp = bytearray(gp_b)
             ngp[off + dpos] = blank
-            ngp[5] = nb
-            ngp[11] = nb
-            ngp[17] = nb
+            ngp[5] = nb; ngp[11] = nb; ngp[17] = nb
             nmk = list(mk)
             nmk[gi] ^= (1 << nb) | (1 << blank)
             cnt += 1
-            heapq.heappush(heap, (ng + new_h, -ng, cnt, ng, nb_bytes, bytes(ngp), tuple(new_ranks), tuple(nmk), nb))
+            heapq.heappush(heap, (ng + new_h, -ng, cnt, ng, nb_bytes, ngp, tuple(new_rk), nmk, nb))
     raise RuntimeError("unsolvable")
+
+
 
 
 
