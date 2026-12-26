@@ -161,8 +161,6 @@ def _solve(board):
 
 
 
-
-
 def _solve_bytes(data):
     nums = data.split()
     boards = [[int(x) for x in nums[i:i + 16]]
