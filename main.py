@@ -101,14 +101,23 @@ def _solve(board):
     _tile_pos = _TILE_POS
     _mult = _MULT
     _below = _BELOW
+    _push = heapq.heappush
+    _pop = heapq.heappop
+    _m5 = _mult[5]
     while heap:
-        _f, _ng, _c, g, bb, gp_b, rk, mk, blank = heapq.heappop(heap)
+        _f, _ng, _c, g, bb, gp_b, rk, mk, blank = _pop(heap)
         if best.get(bb, 1 << 30) < g:
             continue
         if _t0[rk[0]] + _t1[rk[1]] + _t2[rk[2]] == 0:
             return g
         for nb in _nbr[blank]:
             tile = bb[nb]
+            nb_b = bytearray(bb)
+            nb_b[blank], nb_b[nb] = tile, 0
+            nb_bytes = bytes(nb_b)
+            ng = g + 1
+            if best.get(nb_bytes, 1 << 30) <= ng:
+                continue
             gi, dpos = _tile_pos[tile]
             off = gi * 6
             if blank > nb:
@@ -128,23 +137,17 @@ def _solve(board):
                 if gp_b[off + j] < blank:
                     _bo += 1
             new_rk = list(rk)
-            new_rk[gi] = rk[gi] + _mult[dpos] * ((blank - nb) - sgn * _cntA) + sgn * _wsum + _mult[5] * ((nb - blank) - (_bn - _bo))
+            new_rk[gi] = rk[gi] + _mult[dpos] * ((blank - nb) - sgn * _cntA) + sgn * _wsum + _m5 * ((nb - blank) - (_bn - _bo))
             if gi == 0:
-                mm = mk[1]; new_rk[1] = rk[1] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _mult[5]
-                mm = mk[2]; new_rk[2] = rk[2] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _mult[5]
+                mm = mk[1]; new_rk[1] = rk[1] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _m5
+                mm = mk[2]; new_rk[2] = rk[2] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _m5
             elif gi == 1:
-                mm = mk[0]; new_rk[0] = rk[0] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _mult[5]
-                mm = mk[2]; new_rk[2] = rk[2] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _mult[5]
+                mm = mk[0]; new_rk[0] = rk[0] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _m5
+                mm = mk[2]; new_rk[2] = rk[2] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _m5
             else:
-                mm = mk[0]; new_rk[0] = rk[0] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _mult[5]
-                mm = mk[1]; new_rk[1] = rk[1] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _mult[5]
+                mm = mk[0]; new_rk[0] = rk[0] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _m5
+                mm = mk[1]; new_rk[1] = rk[1] + ((nb - (mm & _below[nb]).bit_count()) - (blank - (mm & _below[blank]).bit_count())) * _m5
             new_h = _t0[new_rk[0]] + _t1[new_rk[1]] + _t2[new_rk[2]]
-            ng = g + 1
-            nb_b = bytearray(bb)
-            nb_b[blank], nb_b[nb] = tile, 0
-            nb_bytes = bytes(nb_b)
-            if best.get(nb_bytes, 1 << 30) <= ng:
-                continue
             best[nb_bytes] = ng
             ngp = bytearray(gp_b)
             ngp[off + dpos] = blank
@@ -152,7 +155,7 @@ def _solve(board):
             nmk = list(mk)
             nmk[gi] ^= (1 << nb) | (1 << blank)
             cnt += 1
-            heapq.heappush(heap, (ng + new_h, -ng, cnt, ng, nb_bytes, ngp, tuple(new_rk), nmk, nb))
+            _push(heap, (ng + new_h, -ng, cnt, ng, nb_bytes, ngp, tuple(new_rk), nmk, nb))
     raise RuntimeError("unsolvable")
 
 
