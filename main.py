@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Sliding 15-puzzle: exact optimal solver.
+
+IDA* with an additive disjoint pattern database (three groups of 5
+tiles + blank). Tables are precomputed offline by 0-1 BFS (a blank slide
+costs 1 when it moves a tile of the group, else 0) and shipped compressed
+as pdb.lzma next to this file. A table is indexed by the factorial rank
+of the partial permutation formed by the group's tiles (in group order)
+followed by the blank. The heuristic is the sum of the three lookups.
+"""
+import lzma
+import os
+import sys
+
+_GROUPS = ((1, 2, 3, 4, 5), (6, 7, 8, 9, 10), (11, 12, 13, 14, 15))
+_TABLE_SIZE = 5765760  # 16P6
+# tile -> (group index, digit position in the group's position tuple)
+_TILE_POS = [None] * 16
+for _gi, _grp in enumerate(_GROUPS):
+    for _di, _t in enumerate(_grp):
+        _TILE_POS[_t] = (_gi, _di)
+
+_NBR = []
+for _cell in range(16):
+    _r, _c = divmod(_cell, 4)
+    _ns = []
+    if _r > 0:
+        _ns.append(_cell - 4)
+    if _r < 3:
+        _ns.append(_cell + 4)
+    if _c > 0:
+        _ns.append(_cell - 1)
+    if _c < 3:
+        _ns.append(_cell + 1)
+    _NBR.append(tuple(_ns))
+
+# Falling-factorial multipliers for the rank computation: for item i
+# (0..5) the multiplier is P(15-i, 5-i) = (15-i)! / (10-i)!.
+_MULT = []
+for _i in range(6):
+    _f = 1
+    for _j in range(5 - _i):
+        _f *= 15 - _i - _j
+    _MULT.append(_f)
+
+
+def _load_tables():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdb.lzma")
+    with open(path, "rb") as fh:
+        blob = lzma.decompress(fh.read())
+    return [blob[i * _TABLE_SIZE:(i + 1) * _TABLE_SIZE] for i in range(3)]
+
+
+_TABLES = _load_tables()
+
+
+def _rank(pos):
+    """Factorial rank of a 6-item partial permutation (positions)."""
+    used = 0
+    rank = 0
+    mult = _MULT
+    for i, p in enumerate(pos):
+        cnt = p - (used & ((1 << p) - 1)).bit_count()
+        rank += cnt * mult[i]
+        used |= 1 << p
+    return rank
+
+
+def _rank_delta(pos, a, old_a, new_a, old_b, new_b):
+    """Rank after swapping positions of items a and 5 (blank): item a
+    moves old_a -> new_a, blank moves old_b -> new_b. `pos` is the
+    pre-swap position tuple (item 5 holds old_b)."""
+    used = 0
+    rank = 0
+    mult = _MULT
+    for i in range(a):
+        pi = pos[i]
+        rank += (pi - (used & ((1 << pi) - 1)).bit_count()) * mult[i]
+        used |= 1 << pi
+    # item a: new position new_a, same used set
+    rank += (new_a - (used & ((1 << new_a) - 1)).bit_count()) * mult[a]
+    used_a = used | (1 << new_a)
+    # items a < i < 5: used set has new_a instead of old_a
+    for i in range(a + 1, 5):
+        pi = pos[i]
+        rank += (pi - (used_a & ((1 << pi) - 1)).bit_count()) * mult[i]
+        used_a |= 1 << pi
+    # blank (item 5): new position new_b, used set as above
+    rank += (new_b - (used_a & ((1 << new_b) - 1)).bit_count()) * mult[5]
+    return rank
+
+
+def _solve(board):
+    pos_of = [0] * 16
+    for cell, tile in enumerate(board):
+        pos_of[tile] = cell
+    # Per-group position tuples: tiles in group order, then the blank.
+    group_pos = []
+    for grp in _GROUPS:
+        group_pos.append([pos_of[t] for t in grp] + [pos_of[0]])
+    ranks = [_rank(group_pos[g]) for g in range(3)]
+    h = sum(_TABLES[g][ranks[g]] for g in range(3))
+    if h == 0:
+        return 0
+    board = list(board)
+    blank = board.index(0)
+    sys.setrecursionlimit(10000)
+    _tables = _TABLES
+    _nbr = _NBR
+    _tile_pos = _TILE_POS
+
+    _mult5 = _MULT[5]
+
+    def _blank_only_new_rank(pos, rank, old_b, new_b):
+        """New rank when only the blank (item 5) moves old_b -> new_b."""
+        mask = 0
+        for i in range(5):
+            mask |= 1 << pos[i]
+        old_cnt = old_b - (mask & ((1 << old_b) - 1)).bit_count()
+        new_cnt = new_b - (mask & ((1 << new_b) - 1)).bit_count()
+        return rank + (new_cnt - old_cnt) * _mult5
+
+    def dfs(g, bound, blank, prev_blank, group_pos, ranks, h):
+        f = g + h
+        if f > bound:
+            return False, f
+        if h == 0:
+            return True, bound
+        next_bound = 1 << 30
+        cands = []
+        for nb in _nbr[blank]:
+            if nb == prev_blank:
+                continue
+            tile = board[nb]
+            gi, dpos = _tile_pos[tile]
+            new_ranks = list(ranks)
+            new_ranks[gi] = _rank_delta(group_pos[gi], dpos, nb, blank,
+                                         blank, nb)
+            for gidx in range(3):
+                if gidx != gi:
+                    new_ranks[gidx] = _blank_only_new_rank(
+                        group_pos[gidx], ranks[gidx], blank, nb)
+            new_h = (_tables[0][new_ranks[0]]
+                     + _tables[1][new_ranks[1]]
+                     + _tables[2][new_ranks[2]])
+            cands.append((new_h, nb, tile, new_ranks))
+        cands.sort(key=lambda c: c[0])
+        for new_h, nb, tile, new_ranks in cands:
+            board[blank], board[nb] = tile, 0
+            gi, dpos = _tile_pos[tile]
+            for gidx in range(3):
+                group_pos[gidx][5] = nb
+            group_pos[gi][dpos] = blank
+            found, nb_bound = dfs(g + 1, bound, nb, blank, group_pos,
+                                  new_ranks, new_h)
+            for gidx in range(3):
+                group_pos[gidx][5] = blank
+            group_pos[gi][dpos] = nb
+            board[blank], board[nb] = 0, tile
+            if found:
+                return True, bound
+            if nb_bound < next_bound:
+                next_bound = nb_bound
+        return False, next_bound
+
+    bound = h
+    while True:
+        found, bound = dfs(0, bound, blank, -1, group_pos, ranks, h)
+        if found:
+            return bound
+
+
+def _solve_bytes(data):
+    nums = data.split()
+    boards = [[int(x) for x in nums[i:i + 16]]
+              for i in range(0, len(nums) - 15, 16)]
+    if len(boards) > 1:
+        try:
+            import multiprocessing as _mp
+            nproc = _mp.cpu_count()
+            if nproc > 1:
+                ctx = _mp.get_context("fork")
+                with ctx.Pool(min(nproc, len(boards))) as pool:
+                    return [str(r) for r in pool.map(_solve, boards)]
+        except Exception:
+            pass
+    return [str(_solve(b)) for b in boards]
+
+
+def main():
+    in_dir = os.environ.get("MAKEFUN_INPUT_DIR") or "/input"
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    if os.path.isdir(in_dir):
+        names = sorted(n for n in os.listdir(in_dir) if n.endswith(".in"))
+        if names:
+            for name in names:
+                with open(os.path.join(in_dir, name), "rb") as fh:
+                    data = fh.read()
+                answers = _solve_bytes(data)
+                os.makedirs(out_dir, exist_ok=True)
+                with open(os.path.join(out_dir, name[:-3] + ".out"),
+                          "w", encoding="utf-8") as fh:
+                    fh.write("\n".join(answers) + "\n")
+            return
+    data = sys.stdin.buffer.read()
+    sys.stdout.write("\n".join(_solve_bytes(data)) + "\n")
+
+
+if __name__ == "__main__":
+    main()
