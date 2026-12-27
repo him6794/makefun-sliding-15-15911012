@@ -129,7 +129,7 @@ def solve_one(board):
         _f, _neg_g, _seq, cost, state, group_positions, ranks, masks, blank = pop(frontier)
         if best_cost.get(state, 1 << 30) < cost:
             continue
-        if table0[ranks[0]] + table1[ranks[1]] + table2[ranks[2]] == 0:
+        if _f == cost:  # f == g exactly when h == 0 (goal)
             return cost
         for dest in neighbours[blank]:
             moved_tile = state[dest]
@@ -149,16 +149,17 @@ def solve_one(board):
             weight_sum = 0
             below_dest = 0
             below_blank = 0
-            for j in range(5):
-                position = blank if j == slot else group_positions[offset + j]
-                if low < position < high:
+            group_positions_view = group_positions[offset:offset + 5]
+            for j, position in enumerate(group_positions_view):
+                moved_position = blank if j == slot else position
+                if low < moved_position < high:
                     if j < slot:
                         crossing_before += 1
                     else:
                         weight_sum += weights[j]
-                if position < dest:
+                if moved_position < dest:
                     below_dest += 1
-                if group_positions[offset + j] < blank:
+                if position < blank:
                     below_blank += 1
             updated_ranks = list(ranks)
             updated_ranks[group] = (
@@ -186,9 +187,7 @@ def solve_one(board):
             best_cost[swapped_state] = next_cost
             successor_positions = bytearray(group_positions)
             successor_positions[offset + slot] = blank
-            successor_positions[5] = dest
-            successor_positions[11] = dest
-            successor_positions[17] = dest
+            successor_positions[offset + 5] = dest
             successor_masks = list(masks)
             successor_masks[group] ^= (1 << dest) | (1 << blank)
             sequence += 1
