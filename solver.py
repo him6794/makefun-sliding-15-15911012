@@ -63,6 +63,18 @@ def load_pdb_tables():
 
 PDB_TABLES = load_pdb_tables()
 
+from itertools import combinations as _combinations
+
+MASK_ID = [-1] * 65536
+MASK_V = []
+for _mask in _combinations(range(16), 5):
+    _bits = 0
+    for _cell in _mask:
+        _bits |= 1 << _cell
+    MASK_ID[_bits] = len(MASK_V)
+    MASK_V.append(tuple(_cell - (_bits & ((1 << _cell) - 1)).bit_count() for _cell in range(16)))
+del _combinations, _mask, _bits, _cell
+
 
 def factorial_rank(positions):
     """Rank a 6-item partial permutation of board cells (0..15)."""
@@ -112,12 +124,17 @@ def solve_one(board):
             mask |= 1 << tile_at[tile]
         group_masks.append(mask)
 
-    opening = bytes(board)
-    frontier = [(initial_h, 0, 0, 0, opening, positions_flat, current_ranks, group_masks, opening.index(0))]
+    opening = 0
+    for cell, tile in enumerate(board):
+        opening |= tile << (cell * 4)
+    opening_blank = board.index(0)
+    frontier = [(initial_h, 0, 0, 0, opening, positions_flat, current_ranks, group_masks, opening_blank, -1)]
     best_cost = {opening: 0}
     sequence = 0
     table0, table1, table2 = PDB_TABLES
     neighbours = NEIGHBOURS
+    clear_nib = [~(15 << (c * 4)) for c in range(16)]
+    shift = [c * 4 for c in range(16)]
     tile_group = TILE_GROUP
     weights = RANK_WEIGHT
     masks_below = PREFIX_MASK
@@ -126,16 +143,16 @@ def solve_one(board):
     pop = heapq.heappop
 
     while frontier:
-        _f, _neg_g, _seq, cost, state, group_positions, ranks, masks, blank = pop(frontier)
+        _f, _neg_g, _seq, cost, state, group_positions, ranks, masks, blank, prev_blank = pop(frontier)
         if best_cost.get(state, 1 << 30) < cost:
             continue
         if _f == cost:  # f == g exactly when h == 0 (goal)
             return cost
         for dest in neighbours[blank]:
-            moved_tile = state[dest]
-            swapped = bytearray(state)
-            swapped[blank], swapped[dest] = moved_tile, 0
-            swapped_state = bytes(swapped)
+            if dest == prev_blank:
+                continue
+            moved_tile = (state >> (dest * 4)) & 15
+            swapped_state = state & clear_nib[dest] | (moved_tile << shift[blank])
             next_cost = cost + 1
             if best_cost.get(swapped_state, 1 << 30) <= next_cost:
                 continue
@@ -169,20 +186,14 @@ def solve_one(board):
                 + blank_weight * ((dest - blank) - (below_dest - below_blank))
             )
             if group == 0:
-                other = masks[1]
-                updated_ranks[1] = ranks[1] + ((dest - (other & masks_below[dest]).bit_count()) - (blank - (other & masks_below[blank]).bit_count())) * blank_weight
-                other = masks[2]
-                updated_ranks[2] = ranks[2] + ((dest - (other & masks_below[dest]).bit_count()) - (blank - (other & masks_below[blank]).bit_count())) * blank_weight
+                _v = MASK_V[MASK_ID[masks[1]]]; updated_ranks[1] = ranks[1] + (_v[dest] - _v[blank]) * blank_weight
+                _v = MASK_V[MASK_ID[masks[2]]]; updated_ranks[2] = ranks[2] + (_v[dest] - _v[blank]) * blank_weight
             elif group == 1:
-                other = masks[0]
-                updated_ranks[0] = ranks[0] + ((dest - (other & masks_below[dest]).bit_count()) - (blank - (other & masks_below[blank]).bit_count())) * blank_weight
-                other = masks[2]
-                updated_ranks[2] = ranks[2] + ((dest - (other & masks_below[dest]).bit_count()) - (blank - (other & masks_below[blank]).bit_count())) * blank_weight
+                _v = MASK_V[MASK_ID[masks[0]]]; updated_ranks[0] = ranks[0] + (_v[dest] - _v[blank]) * blank_weight
+                _v = MASK_V[MASK_ID[masks[2]]]; updated_ranks[2] = ranks[2] + (_v[dest] - _v[blank]) * blank_weight
             else:
-                other = masks[0]
-                updated_ranks[0] = ranks[0] + ((dest - (other & masks_below[dest]).bit_count()) - (blank - (other & masks_below[blank]).bit_count())) * blank_weight
-                other = masks[1]
-                updated_ranks[1] = ranks[1] + ((dest - (other & masks_below[dest]).bit_count()) - (blank - (other & masks_below[blank]).bit_count())) * blank_weight
+                _v = MASK_V[MASK_ID[masks[0]]]; updated_ranks[0] = ranks[0] + (_v[dest] - _v[blank]) * blank_weight
+                _v = MASK_V[MASK_ID[masks[1]]]; updated_ranks[1] = ranks[1] + (_v[dest] - _v[blank]) * blank_weight
             next_h = table0[updated_ranks[0]] + table1[updated_ranks[1]] + table2[updated_ranks[2]]
             best_cost[swapped_state] = next_cost
             successor_positions = bytearray(group_positions)
@@ -191,7 +202,7 @@ def solve_one(board):
             successor_masks = list(masks)
             successor_masks[group] ^= (1 << dest) | (1 << blank)
             sequence += 1
-            push(frontier, (next_cost + next_h, -next_cost, sequence, next_cost, swapped_state, successor_positions, tuple(updated_ranks), successor_masks, dest))
+            push(frontier, (next_cost + next_h, -next_cost, sequence, next_cost, swapped_state, successor_positions, tuple(updated_ranks), successor_masks, dest, blank))
     raise RuntimeError("unsolvable board")
 
 
